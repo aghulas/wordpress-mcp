@@ -1144,3 +1144,50 @@ async def test_extension_activer_prepare_confirm(writes_on):
     assert res["actif"] is True
     assert res["nom"] == "Hide Admin Menu"
 
+
+@respx.mock
+async def test_coeur_maj_prepare_confirm(writes_on):
+    import re
+    from wordpress_mcp import server as S
+    for name in S.HEALTH_TESTS:
+        respx.get(f"{BASE}/wp-json/wp-site-health/v1/tests/{name}").mock(return_value=httpx.Response(200, json={"status": "good", "label": name}))
+    respx.get(f"{BASE}/wp-json/wp-site-health/v1/directory-sizes").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{BASE}/wp-json/wp/v2/plugins").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(re.compile(rf"^{BASE}/wp-json/wp/v2/themes.*")).mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{BASE}/feed/").mock(return_value=httpx.Response(200, text="<rss></rss>"))
+    respx.get(re.compile(r"^https://api\.wordpress\.org/.*")).mock(return_value=httpx.Response(200, json={"offers": [{"response": "upgrade", "version": "7.2"}]}))
+
+    # Cas déjà à jour
+    respx.get(f"{BASE}/wp-json/wpmcp/v1/maintenance/mises-a-jour").mock(return_value=httpx.Response(200, json={
+        "wordpress": {"installee": "7.2", "derniere": "7.2", "mise_a_jour": False},
+        "extensions": {}, "themes": {},
+    }))
+    with pytest.raises(WordPressError) as e:
+        await WT.wp_coeur_maj_preparer()
+    assert e.value.code == "deja_a_jour"
+
+    # Cas mise à jour disponible, mais route snippet absente (404)
+    respx.get(f"{BASE}/wp-json/wpmcp/v1/maintenance/mises-a-jour").mock(return_value=httpx.Response(200, json={
+        "wordpress": {"installee": "7.1.5", "derniere": "7.2", "mise_a_jour": True},
+        "extensions": {}, "themes": {},
+    }))
+    respx.post(f"{BASE}/wp-json/wpmcp/v1/maintenance/coeur/maj").mock(
+        return_value=httpx.Response(404, json={"code": "rest_no_route", "message": "Absent"})
+    )
+    prep = await WT.wp_coeur_maj_preparer()
+    assert prep["apercu"]["version_actuelle"] == "7.1.5"
+    assert prep["apercu"]["version_cible"] == "7.2"
+    with pytest.raises(WordPressError) as e2:
+        await WT.wp_ecriture_confirmer(prep["jeton"])
+    assert e2.value.code == "snippet_manquant"
+
+    # Cas nominal
+    respx.post(f"{BASE}/wp-json/wpmcp/v1/maintenance/coeur/maj").mock(return_value=httpx.Response(200, json={
+        "succes": True, "version_avant": "7.1.5", "version_apres": "7.2", "messages": ["Mise à jour terminée"]
+    }))
+    prep2 = await WT.wp_coeur_maj_preparer()
+    res = await WT.wp_ecriture_confirmer(prep2["jeton"])
+    assert res["version_avant"] == "7.1.5"
+    assert res["version_apres"] == "7.2"
+    assert res["deja_a_jour"] is False
+

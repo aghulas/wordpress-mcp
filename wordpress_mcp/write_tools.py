@@ -1834,6 +1834,71 @@ async def _exec_extension_statut(client: WordPressClient, gate: WriteGate, p: Pe
     }
 
 
+@mcp.tool()
+async def wp_coeur_maj_preparer() -> dict[str, Any]:
+    """PRÉPARE la mise à jour du cœur WordPress vers la dernière version annoncée ; n'écrit rien.
+    Aperçu = version installée et version cible.
+    Nécessite le snippet « MCP Maintenance des extensions » à jour sur le site."""
+    gate = _get_gate()
+    gate.ensure_enabled()
+    _get_client()
+
+    from .server import wp_sante
+    sante = await wp_sante()
+    wp_info = sante.get("versions", {}).get("wordpress", {})
+    installee = wp_info.get("installee")
+    derniere = wp_info.get("derniere")
+    if not wp_info.get("mise_a_jour"):
+        if installee:
+            raise WordPressError(f"WordPress est déjà à jour ({installee})", code="deja_a_jour")
+        raise WordPressError("aucune mise à jour du cœur WordPress disponible", code="aucune_maj")
+
+    preview = {
+        "operation": "mise à jour du cœur WordPress",
+        "version_actuelle": installee,
+        "version_cible": derniere,
+    }
+    warnings = [
+        f"Mise à jour du cœur WordPress ({installee} → {derniere}).",
+        "Le site passe brièvement en mode maintenance pendant l'opération.",
+        "Le cache de page WP Super Cache sera automatiquement vidé à la fin.",
+        "Vérifier le bon fonctionnement du site après la mise à jour.",
+    ]
+    guard = {"version_actuelle": installee, "version_cible": derniere}
+
+    return gate.prepare(
+        "coeur_maj",
+        {"version_actuelle": installee, "version_cible": derniere},
+        summary=f"Mettre à jour WordPress ({installee} → {derniere})",
+        preview=preview,
+        guard=guard,
+        warnings=warnings,
+    )
+
+
+async def _exec_coeur_maj(client: WordPressClient, gate: WriteGate, p: PendingWrite) -> dict[str, Any]:
+    try:
+        res = await client.write("POST", "/wpmcp/v1/maintenance/coeur/maj", json={})
+    except WordPressError as e:
+        if e.status == 404 or e.code == "rest_no_route":
+            raise WordPressError(
+                "le snippet « MCP Maintenance des extensions » n'est pas actif ou à jour sur le site "
+                "(le mettre à jour avec wp_snippet_installer_preparer)",
+                code="snippet_manquant",
+            ) from e
+        raise
+    version_avant = res.get("version_avant") or p.args.get("version_actuelle")
+    version_apres = res.get("version_apres") or p.args.get("version_cible")
+    gate.journal("coeur_maj", True, version_avant=version_avant, version_apres=version_apres)
+    return {
+        "version_avant": version_avant,
+        "version_apres": version_apres,
+        "deja_a_jour": bool(res.get("deja_a_jour", False)),
+        "messages": res.get("messages", []),
+        "a_faire": "vérifier les pages principales du site (le cache de page a été vidé)",
+    }
+
+
 EXECUTORS: dict[str, Callable[[WordPressClient, WriteGate, PendingWrite], Awaitable[dict[str, Any]]]] = {
     "article": _exec_article,
     "widget_texte": _exec_widget_texte,
@@ -1856,6 +1921,7 @@ EXECUTORS: dict[str, Callable[[WordPressClient, WriteGate, PendingWrite], Awaita
     "extensions_maj": _exec_extensions_maj,
     "extension_supprimer": _exec_extension_supprimer,
     "extension_statut": _exec_extension_statut,
+    "coeur_maj": _exec_coeur_maj,
 }
 
 

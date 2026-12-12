@@ -2,12 +2,15 @@
 /**
  * Snippet WPCode — « MCP Maintenance des extensions »
  *
- * Ce code ajoute des routes réservées aux administrateurs autorisés à gérer les extensions
- * (manage_options + activate_plugins / update_plugins / delete_plugins) :
+ * Ce code ajoute des routes réservées aux administrateurs autorisés à gérer le cœur et les
+ * extensions (manage_options + update_core / activate_plugins / update_plugins / delete_plugins) :
  *
  *   GET  /wp-json/wpmcp/v1/maintenance/mises-a-jour (?rafraichir=1)
  *        lit la version installée du cœur WordPress et les mises à jour disponibles dans les
  *        transients WordPress (cœur, extensions y compris commerciales, thèmes).
+ *
+ *   POST /wp-json/wpmcp/v1/maintenance/coeur/maj
+ *        met à jour le cœur WordPress vers la dernière version annoncée via Core_Upgrader.
  *
  *   POST /wp-json/wpmcp/v1/maintenance/extensions/statut
  *        corps JSON : { "extension": "hide-admin-menu/hide-admin-menu.php", "actif": true }
@@ -342,6 +345,90 @@ add_action( 'rest_api_init', function () {
 				),
 				'extensions' => $plugin_updates,
 				'themes'     => $theme_updates,
+			) );
+		},
+		'permission_callback' => $allowed,
+	) );
+
+	register_rest_route( 'wpmcp/v1', '/maintenance/coeur/maj', array(
+		'methods'             => 'POST',
+		'callback'            => function () {
+			if ( ! current_user_can( 'update_core' ) && ! current_user_can( 'manage_options' ) ) {
+				return new WP_Error( 'rest_forbidden', 'Droits insuffisants pour mettre à jour WordPress.', array( 'status' => 403 ) );
+			}
+
+			require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+			require_once ABSPATH . 'wp-admin/includes/update.php';
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			require_once ABSPATH . 'wp-admin/includes/misc.php';
+
+			$version_avant = get_bloginfo( 'version' );
+
+			wp_version_check( array(), true );
+			$updates = get_core_updates();
+			$offer   = null;
+			if ( is_array( $updates ) ) {
+				foreach ( $updates as $u ) {
+					if ( isset( $u->response ) && 'upgrade' === $u->response ) {
+						$offer = $u;
+						break;
+					}
+				}
+			}
+
+			if ( ! $offer ) {
+				return rest_ensure_response( array(
+					'succes'        => true,
+					'deja_a_jour'   => true,
+					'version_avant' => $version_avant,
+					'version_apres' => $version_avant,
+					'messages'      => array( 'WordPress est déjà à jour.' ),
+				) );
+			}
+
+			if ( ! class_exists( 'WPMCP_Silent_Upgrader_Skin' ) ) {
+				class WPMCP_Silent_Upgrader_Skin extends WP_Upgrader_Skin {
+					public $messages = array();
+					public function feedback( $string, ...$args ) {
+						if ( is_string( $string ) ) {
+							$this->messages[] = $args ? vsprintf( $string, $args ) : $string;
+						}
+					}
+					public function header() {}
+					public function footer() {}
+					public function error( $errors ) {
+						if ( is_wp_error( $errors ) ) {
+							$this->messages[] = $errors->get_error_message();
+						} elseif ( is_string( $errors ) ) {
+							$this->messages[] = $errors;
+						}
+					}
+				}
+			}
+
+			$skin     = new WPMCP_Silent_Upgrader_Skin();
+			$upgrader = new Core_Upgrader( $skin );
+			$result   = $upgrader->upgrade( $offer );
+
+			if ( is_wp_error( $result ) ) {
+				return new WP_Error( 'maj_coeur_echec', $result->get_error_message(), array( 'status' => 500 ) );
+			}
+			if ( false === $result ) {
+				return new WP_Error( 'maj_coeur_echec', 'Échec de la mise à jour du cœur WordPress.', array( 'status' => 500 ) );
+			}
+
+			if ( function_exists( 'wp_cache_clean_cache' ) ) {
+				global $file_prefix;
+				wp_cache_clean_cache( $file_prefix, true );
+			}
+
+			$version_apres = is_string( $result ) ? $result : ( isset( $offer->current ) ? $offer->current : $version_avant );
+
+			return rest_ensure_response( array(
+				'succes'        => true,
+				'version_avant' => $version_avant,
+				'version_apres' => $version_apres,
+				'messages'      => $skin->messages,
 			) );
 		},
 		'permission_callback' => $allowed,
