@@ -62,3 +62,7 @@ Plusieurs sessions travaillent sur ce dépôt : suivre `CLAUDE.md` à la racine 
 - Mots de passe d'application : révocables, jamais dans le dépôt. S'il est collé dans une conversation, le révoquer en fin d'essai.
 - Secrets de tiers (secret client OAuth, codes) : jamais saisis ni affichés par Claude ; le propriétaire les colle lui-même.
 - Couper les écritures : retirer `WP_ENABLE_WRITES` de la configuration et redémarrer Claude Desktop.
+
+## Fenêtres Boxzilla (v0.15.0)
+- Snippet `docs/wpcode-snippet-boxzilla.php` : routes `wpmcp/v1/boxzilla/boxes` (liste), `…/boxes/<id>` (GET : contenu, réglages `boxzilla_options` ; POST : `sha256_actuel` + `titre` / `contenu` / `statut` publish|draft, 409 si changé), `manage_options` + `unfiltered_html` + `edit_post` ; `wp_update_post( wp_slash(…) )` puis `wp_cache_clear_cache()` si WP Super Cache est là. Empreinte : sha256 de `wp_json_encode([titre, statut, contenu])`.
+- Outils `wp_fenetres` (`server.boxzilla_get`) et `wp_fenetre_preparer` / `_exec_fenetre` ; `ALLOWED_WRITES` : `POST /wpmcp/v1/boxzilla/boxes/<id>` seulement. Tests : `FakeBoxzilla` dans `tests/test_writes.py`.

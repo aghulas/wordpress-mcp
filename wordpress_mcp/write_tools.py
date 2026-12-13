@@ -27,7 +27,7 @@ from urllib.parse import quote, urlsplit
 
 from . import elementor as E
 from .client import WordPressClient, WordPressError
-from .server import _get_client, _raw, _rendered, mcp, tablepress_get
+from .server import _get_client, _raw, _rendered, boxzilla_get, mcp, tablepress_get
 from .writes import ConfirmationError, PendingWrite, WriteGate, WritesDisabledError, fingerprint
 
 _gate: WriteGate | None = None
@@ -1589,6 +1589,86 @@ async def _exec_tableau_cellules(client: WordPressClient, gate: WriteGate, p: Pe
             "a_faire": "vérifier la page qui affiche le tableau (TablePress vide le cache de page)"}
 
 
+# ------------------------------------------------------------------ fenêtres Boxzilla
+@mcp.tool()
+async def wp_fenetre_preparer(id: int, titre: str | None = None, contenu: str | None = None,
+                              remplacer: str | None = None, par: str | None = None,
+                              statut: str | None = None) -> dict[str, Any]:
+    """PRÉPARE la modification d'une fenêtre Boxzilla existante (popup, voir wp_fenetres) ; n'écrit
+    rien. `titre` : nouveau titre interne. `contenu` : nouveau contenu HTML complet ; ou bien
+    `remplacer` + `par` : seul cet extrait du contenu actuel change (il doit y figurer une seule
+    fois, HTML compris). `statut` : "publish" (la fenêtre s'affiche aux visiteurs selon ses règles)
+    ou "draft" (retirée du site, réversible). Ni création ni suppression ; règles d'affichage et
+    apparence inchangées. En ligne dès la confirmation ; le cache de pages est vidé par le snippet.
+    Nécessite le snippet docs/wpcode-snippet-boxzilla.php."""
+    gate = _get_gate()
+    gate.ensure_enabled()
+    client = _get_client()
+    if contenu is not None and remplacer is not None:
+        raise WordPressError("donner « contenu » (entier) ou « remplacer » + « par », pas les deux", code="parametre")
+    if (remplacer is None) != (par is None):
+        raise WordPressError("« remplacer » et « par » vont ensemble", code="parametre")
+    if statut is not None and statut not in ("publish", "draft"):
+        raise WordPressError("statut : publish ou draft", code="parametre")
+    box = await boxzilla_get(client, f"/{int(id)}")
+    body: dict[str, Any] = {}
+    avant: dict[str, Any] = {}
+    apres: dict[str, Any] = {}
+    if titre is not None and titre.strip() and titre != box.get("titre"):
+        body["titre"] = titre
+        avant["titre"], apres["titre"] = box.get("titre"), titre
+    cur = box.get("contenu") or ""
+    new = cur
+    if remplacer is not None:
+        n = cur.count(remplacer) if remplacer else 0
+        if n != 1:
+            raise WordPressError(f"« {remplacer} » trouvé {n} fois dans le contenu (une seule fois attendu)",
+                                 code="extrait_introuvable")
+        new = cur.replace(remplacer, par or "")
+    elif contenu is not None:
+        new = contenu
+    if re.search(r"<\s*(script|iframe|style|object|embed)\b|<[^>]*\son\w+\s*=", new, re.I):
+        raise WordPressError("script ou attribut d'événement refusé dans le contenu", code="parametre")
+    if new != cur:
+        if not new.strip():
+            raise WordPressError("contenu vide refusé", code="parametre")
+        body["contenu"] = new
+        avant["contenu"], apres["contenu"] = cur, new
+    if statut is not None and statut != box.get("statut"):
+        body["statut"] = statut
+        avant["statut"], apres["statut"] = box.get("statut"), statut
+    if not body:
+        raise WordPressError("aucun changement", code="aucun_changement")
+    final = apres.get("statut", box.get("statut"))
+    warnings = ["L'ancien état de la fenêtre est sauvegardé localement."]
+    if final == "publish":
+        warnings.insert(0, "Fenêtre publiée : elle s'affichera aux visiteurs (selon ses règles) dès la confirmation.")
+    return gate.prepare(
+        "fenetre", {"id": int(id), "corps": body},
+        summary=f"Modifier la fenêtre Boxzilla {id} « {box.get('titre', '')} » ({', '.join(body)})",
+        preview={"fenetre": {"id": box.get("id"), "titre": box.get("titre"), "statut": box.get("statut")},
+                 "avant": avant, "apres": apres},
+        guard={"sha256": box.get("sha256")}, warnings=warnings)
+
+
+async def _exec_fenetre(client: WordPressClient, gate: WriteGate, p: PendingWrite) -> dict[str, Any]:
+    bid = p.args["id"]
+    box = await boxzilla_get(client, f"/{bid}")
+    if box.get("sha256") != p.guard.get("sha256"):
+        raise _stale_error(f"La fenêtre {bid}")
+    backup = gate.save_backup("fenetre", bid, {k: box.get(k) for k in ("id", "titre", "statut", "contenu", "sha256")})
+    data = await client.write("POST", f"/wpmcp/v1/boxzilla/boxes/{bid}",
+                              json={"sha256_actuel": p.guard["sha256"], **p.args["corps"]})
+    for k, v in p.args["corps"].items():
+        if data.get(k) != v:
+            raise WordPressError(f"fenêtre {bid} relue différente de l'attendu ({k}) : la vérifier (sauvegarde {backup})",
+                                 code="verification_echouee")
+    gate.journal("fenetre", True, id=bid, champs=sorted(p.args["corps"]))
+    return {"fenetre": bid, "titre": data.get("titre"), "statut": data.get("statut"), "sauvegarde": backup,
+            "cache_vide": bool(data.get("cache_vide")),
+            "a_faire": None if data.get("cache_vide") else "vider le cache de pages puis vérifier le site"}
+
+
 # ======================================================================= extensions maintenance
 @mcp.tool()
 async def wp_extensions_maj_preparer(extensions: list[str] | None = None) -> dict[str, Any]:
@@ -1917,6 +1997,7 @@ EXECUTORS: dict[str, Callable[[WordPressClient, WriteGate, PendingWrite], Awaita
     "snippet_activer": _exec_snippet_activer,
     "extraits": _exec_extraits,
     "tableau_cellules": _exec_tableau_cellules,
+    "fenetre": _exec_fenetre,
     "medias_supprimer": _exec_medias_supprimer,
     "extensions_maj": _exec_extensions_maj,
     "extension_supprimer": _exec_extension_supprimer,

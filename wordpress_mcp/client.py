@@ -70,6 +70,7 @@ ALLOWED_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"^/wpmcp/v1/snippets/\d+$")),                    # remplacer le code d'un snippet « MCP … »
     ("POST", re.compile(r"^/wpmcp/v1/snippets/\d+/statut$")),             # activer / désactiver un snippet
     ("POST", re.compile(r"^/wpmcp/v1/tablepress/tables/\d+/cellules$")),  # corriger des cellules TablePress
+    ("POST", re.compile(r"^/wpmcp/v1/boxzilla/boxes/\d+$")),  # modifier une fenêtre Boxzilla existante
     ("DELETE", re.compile(r"^/wp/v2/media/\d+$")),                        # supprimer un média (copie locale avant)
     ("POST", re.compile(r"^/wpmcp/v1/maintenance/extensions/maj$")),      # mettre à jour des extensions
     ("POST", re.compile(r"^/wpmcp/v1/maintenance/extensions/supprimer$")),# supprimer une extension inactive
@@ -164,7 +165,7 @@ class WordPressClient:
             base_url=self.settings.base_url,
             timeout=self.settings.timeout,
             auth=auth,
-            headers={"Accept": "application/json", "User-Agent": "wordpress-mcp/0.14.0",
+            headers={"Accept": "application/json", "User-Agent": "wordpress-mcp/0.15.0",
                      **extra_headers},
             follow_redirects=True,
         )
@@ -323,7 +324,7 @@ class WordPressClient:
         """Octets d'un fichier public du MÊME site (GET, sans identifiants) : copie de sauvegarde d'un média."""
         self._check_same_site(url)
         async with httpx.AsyncClient(timeout=self.settings.timeout, follow_redirects=True,
-                                     headers={"User-Agent": "wordpress-mcp/0.14.0"}) as http:
+                                     headers={"User-Agent": "wordpress-mcp/0.15.0"}) as http:
             try:
                 resp = await http.get(url)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
@@ -344,7 +345,7 @@ class WordPressClient:
         if parts.scheme not in ("http", "https") or (parts.hostname or "").removeprefix("www.") != want:
             raise WordPressError(f"page publique refusée (autre domaine) : {parts.hostname}", code="domaine_refuse")
         async with httpx.AsyncClient(timeout=self.settings.timeout, follow_redirects=True,
-                                     headers={"User-Agent": "wordpress-mcp/0.14.0"}) as http:
+                                     headers={"User-Agent": "wordpress-mcp/0.15.0"}) as http:
             try:
                 resp = await http.get(url)
             except (httpx.TimeoutException, httpx.TransportError) as exc:

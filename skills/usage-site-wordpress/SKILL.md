@@ -45,3 +45,9 @@ Mesurer une image statique, `/wp-json/` et une page en cache. Statique lent auss
 
 ## Travailler dans wp-admin (navigateur intégré)
 La personne se connecte elle-même ; ne jamais saisir de mot de passe, secret ou code d'autorisation. Réglages et formulaires : modifier seulement avec un accord précis qui nomme le réglage. Mise à la corbeille possible ; suppressions définitives par la personne. Les fenêtres de confirmation natives sont bloquées par le navigateur intégré : donner le lien direct à la personne.
+
+## Fenêtres Boxzilla (popups)
+- Lire : `wp_fenetres()` (liste, statut publish/draft), `wp_fenetres(id)` (contenu HTML, réglages d'affichage en lecture seule).
+- Modifier : `wp_fenetre_preparer(id, titre=…, contenu=… | remplacer=… + par=…, statut="publish"|"draft")`, puis confirmation après accord. Ni création ni suppression ; règles d'affichage et apparence dans wp-admin › Boxzilla.
+- Une fenêtre publiée s'affiche aux visiteurs dès la confirmation ; le snippet vide le cache WP Super Cache. Vérifier ensuite la page côté visiteur (`boxzilla-box-<id>` dans le HTML).
+- Nécessite le snippet « MCP Fenêtres Boxzilla » (`docs/wpcode-snippet-boxzilla.php`) ; sinon l'outil renvoie une note d'installation.

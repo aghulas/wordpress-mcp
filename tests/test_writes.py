@@ -970,6 +970,95 @@ async def test_tableau_cellules_refusals(writes_on):
     assert e.value.code == "modifie_entre_temps" and not fake.post.called
 
 
+class FakeBoxzilla:
+    """Routes wpmcp/v1/boxzilla simulées (comportement de docs/wpcode-snippet-boxzilla.php)."""
+
+    def __init__(self):
+        self.box = {"id": 7, "titre": "Annonce 2020", "statut": "draft",
+                    "contenu": '<p>Voir <a href="https://wp.test/ancien">ici</a></p>'}
+        respx.get(url__regex=rf"{BASE}/wp-json/wpmcp/v1/boxzilla/boxes(/\d+)?$").mock(side_effect=self.get)
+        self.post = respx.post(url__regex=rf"{BASE}/wp-json/wpmcp/v1/boxzilla/boxes/\d+$").mock(side_effect=self.write)
+
+    def sha(self):
+        return _h(json.dumps([self.box["titre"], self.box["statut"], self.box["contenu"]]))
+
+    def full(self):
+        return {**self.box, "sha256": self.sha(), "reglages": {"auto_show": "instant"}}
+
+    def get(self, request):
+        if request.url.path.rstrip("/").split("/")[-1] == "boxes":
+            return httpx.Response(200, json=[{k: v for k, v in self.full().items() if k not in ("contenu", "reglages")}])
+        if not request.url.path.endswith("/7"):
+            return httpx.Response(404, json={"code": "fenetre_introuvable", "message": "introuvable"})
+        return httpx.Response(200, json=self.full())
+
+    def write(self, request):
+        body = json.loads(request.content)
+        if body.pop("sha256_actuel") != self.sha():
+            return httpx.Response(409, json={"code": "modifie_entre_temps", "message": "changé"})
+        self.box.update(body)
+        return httpx.Response(200, json={**self.full(), "cache_vide": True})
+
+
+@respx.mock
+async def test_fenetres_read_and_snippet_missing(writes_on):
+    FakeBoxzilla()
+    out = await S.wp_fenetres()
+    assert out["nombre"] == 1 and out["publiees"] == 0 and "contenu" not in out["fenetres"][0]
+    assert (await S.wp_fenetres(7))["reglages"] == {"auto_show": "instant"}
+
+
+@respx.mock
+async def test_fenetres_snippet_missing_note(writes_on):
+    respx.get(f"{BASE}/wp-json/wpmcp/v1/boxzilla/boxes").mock(
+        return_value=httpx.Response(404, json={"code": "rest_no_route", "message": "x"}))
+    assert "wpcode-snippet-boxzilla.php" in (await S.wp_fenetres())["note"]
+
+
+@respx.mock
+async def test_fenetre_prepare_confirm(writes_on):
+    fake = FakeBoxzilla()
+    prep = await WT.wp_fenetre_preparer(7, titre="Annonce 2021", remplacer="https://wp.test/ancien",
+                                        par="https://wp.test/nouveau", statut="publish")
+    assert not fake.post.called
+    assert prep["apercu"]["apres"]["statut"] == "publish" and "s'affichera aux visiteurs" in prep["avertissements"][0]
+    res = await WT.wp_ecriture_confirmer(prep["jeton"])
+    assert res["statut"] == "publish" and res["cache_vide"] and res["sauvegarde"].startswith("fenetre-7-")
+    assert fake.box == {"id": 7, "titre": "Annonce 2021", "statut": "publish",
+                        "contenu": '<p>Voir <a href="https://wp.test/nouveau">ici</a></p>'}
+
+
+@respx.mock
+async def test_fenetre_refusals(writes_on):
+    fake = FakeBoxzilla()
+    with pytest.raises(WordPressError) as e:
+        await WT.wp_fenetre_preparer(7, remplacer="absent", par="x")
+    assert e.value.code == "extrait_introuvable"
+    with pytest.raises(WordPressError):
+        await WT.wp_fenetre_preparer(7, contenu="<script>x</script>")
+    with pytest.raises(WordPressError):
+        await WT.wp_fenetre_preparer(7, statut="trash")
+    with pytest.raises(WordPressError):
+        await WT.wp_fenetre_preparer(7, contenu="a", remplacer="b", par="c")
+    with pytest.raises(WordPressError) as e:
+        await WT.wp_fenetre_preparer(7, statut="draft")
+    assert e.value.code == "aucun_changement"
+    with pytest.raises(WordPressError):
+        await WT.wp_fenetre_preparer(8, statut="publish")
+    prep = await WT.wp_fenetre_preparer(7, statut="publish")
+    fake.box["titre"] = "Autre"  # modifiée entre l'aperçu et la confirmation
+    with pytest.raises(WordPressError) as e:
+        await WT.wp_ecriture_confirmer(prep["jeton"])
+    assert e.value.code == "modifie_entre_temps" and not fake.post.called
+
+
+async def test_fenetre_write_allowlist(writes_on):
+    from wordpress_mcp.client import ALLOWED_WRITES
+    ok = lambda m, p: any(m == mm and rx.match(p) for mm, rx in ALLOWED_WRITES)
+    assert ok("POST", "/wpmcp/v1/boxzilla/boxes/7")
+    assert not ok("POST", "/wpmcp/v1/boxzilla/boxes") and not ok("DELETE", "/wpmcp/v1/boxzilla/boxes/7")
+
+
 class FakeMediaDelete:
     """Médiathèque simulée pour la suppression : médias 9 (libre) et 11 (image à la une de la page 10)."""
 
