@@ -507,6 +507,40 @@ async def wp_tableaux(id: int | None = None) -> dict[str, Any]:
     return t
 
 
+BOXZILLA_SNIPPET = "docs/wpcode-snippet-boxzilla.php"
+BOXZILLA_HINT = (f"fenêtres Boxzilla non lisibles : installer {BOXZILLA_SNIPPET} dans WPCode "
+                 "(titre « MCP Fenêtres Boxzilla », avec wp_snippet_installer_preparer), puis l'activer")
+
+
+async def boxzilla_get(client: WordPressClient, path: str = "") -> Any:
+    """Routes du snippet Boxzilla ; 404 / route absente → message d'installation."""
+    try:
+        return await client.get("/wpmcp/v1/boxzilla/boxes" + path)
+    except WordPressError as e:
+        if e.code == "rest_no_route" or (e.status == 404 and e.code != "fenetre_introuvable"):
+            raise WordPressError(BOXZILLA_HINT, code="boxzilla_indisponible") from e
+        raise
+
+
+@mcp.tool()
+async def wp_fenetres(id: int | None = None) -> dict[str, Any]:
+    """Fenêtres Boxzilla du site (popups). Sans `id` : liste (id, titre, statut publish/draft, date
+    de modification). Avec `id` : contenu HTML brut, réglages d'affichage (règles, position, délai ;
+    lecture seule) et empreinte sha256. Nécessite le snippet docs/wpcode-snippet-boxzilla.php côté
+    site (Boxzilla n'a pas d'API REST). Modifier ou (dé)publier : wp_fenetre_preparer."""
+    client = _get_client()
+    try:
+        if id is None:
+            items = await boxzilla_get(client)
+            return {"nombre": len(items or []), "publiees": sum(1 for i in items or [] if i.get("statut") == "publish"),
+                    "fenetres": items or []}
+        return await boxzilla_get(client, f"/{int(id)}")
+    except WordPressError as e:
+        if e.code == "boxzilla_indisponible":
+            return {"fenetres": [], "note": str(e)}
+        raise
+
+
 async def _forminator_submissions(client: WordPressClient, form_id: int | None, depuis: str | None,
                                   limite: int) -> tuple[list[dict], list[dict], int, str | None]:
     """Formulaires et réponses Forminator, via les routes du snippet (wpmcp/v1)."""

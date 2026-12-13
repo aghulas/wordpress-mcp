@@ -278,7 +278,7 @@ async def test_utilisateurs_and_revisions():
 async def test_tool_count():
     tools = await S.mcp.list_tools()
     names = {t.name for t in tools}
-    assert len(tools) == 44
+    assert len(tools) == 46
     assert all(n.startswith("wp_") for n in names)
     # Écritures : uniquement des outils de préparation + confirmation, aucune suppression.
     writers = {n for n in names if n.endswith("_preparer") or n.startswith("wp_ecriture")}
@@ -287,7 +287,7 @@ async def test_tool_count():
                        "wp_page_preparer", "wp_page_creer_preparer", "wp_menu_entree_preparer", "wp_menu_entree_ajouter_preparer", "wp_medias_alt_preparer",
                        "wp_page_regenerer_preparer", "wp_page_modele_preparer",
                        "wp_snippet_installer_preparer", "wp_snippet_activer_preparer", "wp_extraits_preparer",
-                       "wp_tableau_cellules_preparer", "wp_medias_supprimer_preparer",
+                       "wp_tableau_cellules_preparer", "wp_medias_supprimer_preparer", "wp_fenetre_preparer",
                        "wp_extensions_maj_preparer", "wp_extension_supprimer_preparer", "wp_extension_activer_preparer",
                        "wp_coeur_maj_preparer",
                        "wp_ecriture_confirmer", "wp_ecriture_annuler", "wp_ecritures_en_attente"}
