@@ -30,14 +30,10 @@ mcp = MCPServer(
     name="wordpress",
     title="Site WordPress (lecture seule)",
     instructions=(
-        "Accès au site WordPress configuré (WP_BASE_URL) via son API REST, avec un mot de passe "
-        "d'application. Lecture : relire le contenu (pages, articles, médias, menus, événements), retrouver "
-        "un texte, auditer le site (santé, mises à jour, extensions, redirections, 404, formulaires). Les "
-        "pages Elementor sont lues widget par widget (wp_contenu_lire, format 'elementor'). Écriture "
-        "(seulement si wp_statut indique « écritures activées ») : toujours en deux temps — un outil "
-        "*_preparer renvoie un aperçu avant → après et un jeton ; montrer l'aperçu à l'utilisateur et "
-        "n'appeler wp_ecriture_confirmer qu'après son accord explicite. Aucune suppression n'est possible. "
-        "Commencer par wp_statut pour vérifier la connexion, les droits et le mode."
+        "Site WordPress configuré (WP_BASE_URL), par son API REST. Commencer par wp_statut (connexion, droits, "
+        "mode). Écriture (si wp_statut indique « écritures activées ») en deux temps : un outil *_preparer rend "
+        "un aperçu avant → après et un jeton ; n'appeler wp_ecriture_confirmer qu'après l'accord explicite de "
+        "l'utilisateur sur cet aperçu. Aucune suppression possible. Procédures : skill « usage-site-wordpress »."
     ),
 )
 
